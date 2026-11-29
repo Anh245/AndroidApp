@@ -1,3 +1,4 @@
+import { financeRoutes } from "./modules/finance/finance.routes.js";
 import { userRoutes } from "./modules/users/user.routes.js";
 import { validateTokenConfig } from "./modules/auth/auth.service.js";
 import express from "express";
@@ -54,6 +55,7 @@ export function createApp(prisma) {
   });
   app.use("/api/auth", authRoutes(prisma));
   app.use("/api", authenticate(prisma));
+  app.use("/api", financeRoutes(prisma));
   app.use("/api/users", userRoutes(prisma));
   app.use("/api/categories", categoryRoutes(prisma));
   app.use("/api/transactions", transactionRoutes(prisma));
@@ -63,6 +65,7 @@ export function createApp(prisma) {
     res.status(404).json({ message: "Đường dẫn không tồn tại." }),
   );
   app.use((err, _req, res, _next) => {
+    const dbCode = err.meta?.driverAdapterError?.cause?.originalCode ?? err.meta?.code ?? err.code;
     if (err instanceof ZodError)
       return res.status(400).json({
         message: "Dữ liệu chưa hợp lệ.",
@@ -71,21 +74,21 @@ export function createApp(prisma) {
           message: i.message,
         })),
       });
-    if (err.code === "23505" || err.code === "P2002")
+    if (dbCode === "23505" || err.code === "P2002")
       return res
         .status(409)
-        .json({ message: "Email hoặc tên danh mục đã tồn tại." });
+        .json({ message: "Email, tên danh mục hoặc tên ví đã tồn tại." });
     if (
-      err.code === "23503" ||
-      err.code === "23001" ||
+      dbCode === "23503" ||
+      dbCode === "23001" ||
       err.code === "P2003" ||
       err.code === "P2014"
     )
       return res.status(409).json({
         message:
-          "Danh mục đã được dùng trong giao dịch/ngân sách, hoặc không còn tồn tại. Hãy kiểm tra dữ liệu liên quan.",
+          "Ví hoặc danh mục đã được sử dụng, hoặc không còn tồn tại. Hãy kiểm tra giao dịch, chuyển tiền và lịch định kỳ.",
       });
-    if (err.code === "23514" || err.code === "P2004")
+    if (dbCode === "23514" || err.code === "P2004")
       return res
         .status(400)
         .json({ message: "Dữ liệu không thỏa mãn ràng buộc." });

@@ -29,6 +29,7 @@ export const categoryBody = z
 export const transactionBody = z
   .object({
     categoryId: uuid,
+    walletId: uuid.nullable().optional(),
     kind,
     amount: money,
     occurredOn: date,

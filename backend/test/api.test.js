@@ -1,3 +1,4 @@
+import { runDue, nextOccurrence } from "../src/modules/finance/finance.service.js";
 import { test, before, after } from "node:test";
 import { scryptSync } from "node:crypto";
 import assert from "node:assert/strict";
@@ -377,6 +378,65 @@ test("authentication, finance workflows and account isolation", async (t) => {
       .send({ name: "Sách", kind: "expense", color: "#3B82F6" })
       .expect(200);
     await call("delete", `/categories/${c.id}`).expect(204);
+  });
+  await t.test("wallet balances, transfers, recurring catch-up and range exports stay isolated", async () => {
+    const cash=(await call('post','/wallets').send({name:'Tiền mặt',type:'cash',openingBalance:1000000}).expect(201)).body;
+    const bank=(await call('post','/wallets').send({name:'Ngân hàng',type:'bank'}).expect(201)).body;
+    const foreign=(await call('post','/wallets',bob.accessToken).send({name:'Riêng tư',type:'cash'}).expect(201)).body;
+    await call('get','/wallets',bob.accessToken).expect(200).then(r=>assert.equal(r.body.length,1));
+    await call('post','/wallets').send({name:'tiền mặt',type:'cash'}).expect(409);
+    const before=(await call('get','/reports/summary?month=2026-10').expect(200)).body;
+    const move=(await call('post','/transfers').send({fromWalletId:cash.id,toWalletId:bank.id,amount:250000,occurredOn:'2026-10-01'}).expect(201)).body;
+    assert.deepEqual((await call('get','/reports/summary?month=2026-10')).body,before);
+    await call('post','/transfers').send({fromWalletId:cash.id,toWalletId:cash.id,amount:1,occurredOn:'2026-10-01'}).expect(400);
+    await call('post','/transfers').send({fromWalletId:cash.id,toWalletId:foreign.id,amount:1,occurredOn:'2026-10-01'}).expect(400);
+    const transaction={categoryId:expense.id,walletId:cash.id,kind:'expense',amount:10000,occurredOn:'2026-10-01',note:'=HYPERLINK("bad")'};
+    const record=(await call('post','/transactions').send(transaction).expect(201)).body;
+    await call('post','/transactions').send({...transaction,walletId:foreign.id}).expect(400);
+    await call('put',`/wallets/${cash.id}`,bob.accessToken).send({name:'Hacked',type:'cash'}).expect(404);
+    const future=(await call('post','/transactions').send({...transaction,amount:999999,occurredOn:'2099-01-01',note:'Tương lai'}).expect(201)).body;
+    const walletList=(await call('get','/wallets').expect(200)).body;
+    assert.equal(walletList.find(w=>w.id===cash.id).balance,'740000');
+    assert.equal(walletList.find(w=>w.id===bank.id).balance,'250000');
+    await call('delete',`/wallets/${cash.id}`).expect(409);
+    const report=(await call('get','/reports/range?from=2026-10-01&to=2026-10-31').expect(200)).body;
+    assert.equal(report.items.find(r=>r.id===record.id).walletName,'Tiền mặt');
+    assert.equal(report.previous.from,'2026-08-31');
+    assert.equal(report.previous.to,'2026-09-30');
+    await call('get','/reports/range?from=2026-11-01&to=2026-10-01').expect(400);
+    const csv=(await call('get','/reports/export?from=2026-10-01&to=2026-10-31').expect(200)).body;
+    assert.equal(csv.content.charCodeAt(0),0xFEFF);
+    assert.ok(csv.content.includes("'=HYPERLINK"));
+    const bobReport=(await call('get','/reports/range?from=2026-10-01&to=2026-10-31',bob.accessToken).expect(200)).body;
+    assert.equal(bobReport.items.some(r=>r.id===record.id),false);
+    const rule=(await call('post','/recurring').send({categoryId:income.id,walletId:bank.id,kind:'income',amount:1000,
+      note:'Định kỳ',frequency:'monthly',nextOn:'2026-01-31',endOn:'2026-03-31'}).expect(201)).body;
+    assert.equal(nextOccurrence('2026-01-31','monthly',31),'2026-02-28');
+    assert.equal(nextOccurrence('2026-02-28','monthly',31),'2026-03-31');
+    assert.equal(nextOccurrence('2028-01-31','monthly',31),'2028-02-29');
+    const updatedRule={categoryId:income.id,walletId:bank.id,kind:'income',amount:1000,note:'Định kỳ đã sửa',frequency:'monthly',nextOn:'2026-01-31',endOn:'2026-03-31'};
+    await call('put',`/recurring/${rule.id}`,bob.accessToken).send(updatedRule).expect(404);
+    await call('put',`/recurring/${rule.id}`).send(updatedRule).expect(200);
+    await call('patch',`/recurring/${rule.id}`).send({enabled:false}).expect(200);
+    assert.equal((await runDue(prisma,alice.user.id,'2026-04-01')).created,0);
+    await call('patch',`/recurring/${rule.id}`).send({enabled:true}).expect(200);
+    const processed=await Promise.all([runDue(prisma,alice.user.id,'2026-04-01'),runDue(prisma,alice.user.id,'2026-04-01')]);
+    assert.equal(processed.reduce((sum,r)=>sum+r.created,0),3);
+    assert.equal((await runDue(prisma,alice.user.id,'2026-04-01')).created,0);
+    const occurrences=await db.query('SELECT scheduled_on,transaction_id FROM recurring_occurrences WHERE recurring_id=$1 ORDER BY scheduled_on',[rule.id]);
+    assert.deepEqual(occurrences.rows.map(r=>r.scheduled_on),['2026-01-31','2026-02-28','2026-03-31']);
+    await call('patch',`/recurring/${rule.id}`,bob.accessToken).send({enabled:false}).expect(404);
+    await call('delete',`/transactions/${occurrences.rows[0].transaction_id}`).expect(204);
+    await db.query('UPDATE recurring_transactions SET next_on=$1,enabled=true WHERE id=$2',['2026-01-31',rule.id]);
+    assert.equal((await runDue(prisma,alice.user.id,'2026-04-01')).created,0);
+    assert.equal((await call('get','/recurring').expect(200)).body.find(r=>r.id===rule.id).enabled,false);
+    await call('delete',`/recurring/${rule.id}`).expect(204);
+    await call('delete',`/transfers/${move.id}`,bob.accessToken).expect(404);
+    await call('delete',`/transfers/${move.id}`).expect(204);
+    await call('delete',`/transactions/${record.id}`).expect(204);
+    await call('delete',`/transactions/${future.id}`).expect(204);
+    await call('delete',`/wallets/${cash.id}`).expect(204);
+    await migrate(db);
   });
   await t.test("expired and revoked sessions cannot be reused", async () => {
     await db.query(

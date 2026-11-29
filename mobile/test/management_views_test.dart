@@ -70,7 +70,7 @@ Session managementSession({bool longAmounts = false, List<Uri>? requests}) {
     client: MockClient((req) async {
       requests?.add(req.url);
       dynamic data;
-      if (req.url.path.endsWith('/categories')) {
+      if (req.url.path.endsWith('/wallets')) { data = []; } else if (req.url.path.endsWith('/categories')) {
         data = categories;
       } else if (req.url.path.endsWith('/budgets')) {
         data = [

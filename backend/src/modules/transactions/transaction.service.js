@@ -1,3 +1,4 @@
+import { assertWallet } from "../finance/finance.service.js";
 import { ApiError } from "../../validation.js";
 import { createCategoryService } from "../categories/category.service.js";
 import {
@@ -19,10 +20,12 @@ export function createTransactionService(prisma) {
     },
     async create(userId, body) {
       await categories.assertMatchingKind(userId, body.categoryId, body.kind);
+      await assertWallet(prisma, userId, body.walletId);
       return createTransaction(prisma, userId, body);
     },
     async update(userId, id, body) {
       await categories.assertMatchingKind(userId, body.categoryId, body.kind);
+      await assertWallet(prisma, userId, body.walletId);
       const transaction = await updateTransaction(prisma, userId, id, body);
       if (!transaction) throw new ApiError(404, "Không tìm thấy dữ liệu.");
       return transaction;

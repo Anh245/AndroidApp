@@ -66,7 +66,7 @@ void main() {
           final api = Api(
             client: MockClient((req) async {
               dynamic data;
-              if (req.url.path.endsWith('/categories')) {
+              if (req.url.path.endsWith('/wallets')) { data = []; } else if (req.url.path.endsWith('/categories')) {
                 data = categories;
               } else if (req.url.path.endsWith('/budgets')) {
                 data = [];

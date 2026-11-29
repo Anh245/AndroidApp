@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/management_views.dart';
 import 'editors.dart';
+import 'finance_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Session session;
@@ -185,6 +186,24 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       toolbarHeight: 80,
       actions: [
+        IconButton(
+          tooltip: 'Ví, định kỳ và báo cáo',
+          icon: const Icon(Icons.account_balance_wallet_outlined),
+          onPressed: loading
+              ? null
+              : () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => FinanceScreen(
+                        api: widget.session.api,
+                        categories: categories,
+                      ),
+                    ),
+                  );
+                  if (mounted) await load();
+                },
+        ),
         IconButton(
           tooltip: 'Tải lại',
           onPressed: loading ? null : load,

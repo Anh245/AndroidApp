@@ -4,15 +4,14 @@ generator client {
 
 datasource db {
   provider = "postgresql"
- 
 }
 
 model User {
-  id           String         @id @default(uuid()) @db.Uuid
-  name         String         @db.VarChar(80)
-  email        String         @unique @db.VarChar(254)
-  passwordHash String         @map("password_hash")
-  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  id           String        @id @default(uuid()) @db.Uuid
+  name         String        @db.VarChar(80)
+  email        String        @unique @db.VarChar(254)
+  passwordHash String        @map("password_hash")
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz
   sessions     Session[]
   categories   Category[]
   transactions Transaction[]
@@ -22,13 +21,13 @@ model User {
 }
 
 model Session {
-  tokenHash  String    @id @map("token_hash") @db.Char(64)
-  sessionId  String    @unique @default(uuid()) @map("session_id") @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz
-  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @id @map("token_hash") @db.Char(64)
+  sessionId String    @unique @default(uuid()) @map("session_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, revokedAt])
   @@map("sessions")
@@ -50,6 +49,7 @@ model Category {
 }
 
 model Transaction {
+  walletId      String?  @map("wallet_id") @db.Uuid
   id            String   @id @default(uuid()) @db.Uuid
   userId        String   @map("user_id") @db.Uuid
   categoryId    String   @map("category_id") @db.Uuid
@@ -82,4 +82,59 @@ model Budget {
 
   @@unique([userId, categoryId, month])
   @@map("budgets")
+}
+
+// New finance tables use parameterized SQL for aggregate balances and row locking.
+// Composite ownership foreign keys and checks are defined by migration 003.
+model Wallet {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  name           String   @db.VarChar(60)
+  type           String   @db.VarChar(10)
+  openingBalance Decimal  @default(0) @map("opening_balance") @db.Decimal(15, 0)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([id, userId])
+  @@map("wallets")
+}
+
+model Transfer {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  fromWalletId String   @map("from_wallet_id") @db.Uuid
+  toWalletId   String   @map("to_wallet_id") @db.Uuid
+  amount       Decimal  @db.Decimal(15, 0)
+  occurredOn   DateTime @map("occurred_on") @db.Date
+  note         String   @default("") @db.VarChar(500)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("transfers")
+}
+
+model RecurringTransaction {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  categoryId    String    @map("category_id") @db.Uuid
+  walletId      String?   @map("wallet_id") @db.Uuid
+  kind          String    @db.VarChar(7)
+  amount        Decimal   @db.Decimal(15, 0)
+  note          String    @default("") @db.VarChar(500)
+  paymentMethod String    @default("cash") @map("payment_method") @db.VarChar(10)
+  frequency     String    @db.VarChar(10)
+  nextOn        DateTime  @map("next_on") @db.Date
+  anchorDay     Int       @map("anchor_day")
+  endOn         DateTime? @map("end_on") @db.Date
+  enabled       Boolean   @default(true)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("recurring_transactions")
+}
+
+model RecurringOccurrence {
+  recurringId   String   @map("recurring_id") @db.Uuid
+  scheduledOn   DateTime @map("scheduled_on") @db.Date
+  transactionId String?  @map("transaction_id") @db.Uuid
+
+  @@id([recurringId, scheduledOn])
+  @@map("recurring_occurrences")
 }

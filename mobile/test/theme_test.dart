@@ -110,7 +110,7 @@ void main() {
           client: MockClient((req) async {
             final path = req.url.path;
             dynamic data;
-            if (path.endsWith('/categories')) {
+            if (path.endsWith('/wallets')) { data = []; } else if (path.endsWith('/categories')) {
               data = [category];
             } else if (path.endsWith('/budgets')) {
               data = [

@@ -278,7 +278,7 @@ class BudgetsView extends StatelessWidget {
           icon: Icons.savings_outlined,
           title: remaining < 0 ? 'Vượt tổng hạn mức' : 'Ngân sách còn lại',
           subtitle:
-              'Trong ${budgets.length} danh mục đã đặt ngân sách tháng này.',
+              'Tính các khoản chi trong ${budgets.length} danh mục đã đặt hạn mức, gồm mọi ví và giao dịch chưa gán ví.',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

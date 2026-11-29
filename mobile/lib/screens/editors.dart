@@ -6,11 +6,13 @@ import '../core/format.dart';
 
 class TransactionEditor extends StatefulWidget {
   final Api api;
+  final bool recurring;
   final List<Map<String, dynamic>> categories;
   final Map<String, dynamic>? entry;
   const TransactionEditor({
     super.key,
     required this.api,
+    this.recurring = false,
     required this.categories,
     this.entry,
   });
@@ -22,7 +24,12 @@ class _TransactionEditorState extends State<TransactionEditor> {
   final form = GlobalKey<FormState>();
   late final TextEditingController amount, note;
   late String kind, payment;
-  String? categoryId;
+  String? categoryId, walletId;
+  List<Map<String, dynamic>> wallets = [];
+  bool walletLoading = true;
+  String? walletError;
+  String frequency = 'monthly';
+  DateTime? endOn;
   late DateTime date;
   bool busy = false;
   @override
@@ -34,7 +41,37 @@ class _TransactionEditorState extends State<TransactionEditor> {
     kind = e?['kind'] ?? 'expense';
     payment = e?['paymentMethod'] ?? 'cash';
     categoryId = e?['categoryId'];
-    date = e == null ? DateTime.now() : DateTime.parse(e['occurredOn']);
+    walletId = e?['walletId'];
+    loadWallets();
+    date = e == null
+        ? DateTime.now()
+        : DateTime.parse(widget.recurring ? e['nextOn'] : e['occurredOn']);
+    if (widget.recurring && e != null) {
+      frequency = e['frequency'];
+      endOn = e['endOn'] == null ? null : DateTime.parse(e['endOn']);
+    }
+  }
+
+  Future<void> loadWallets() async {
+    setState(() {
+      walletLoading = true;
+      walletError = null;
+    });
+    try {
+      final data = await widget.api.request('GET', '/wallets');
+      if (!mounted) return;
+      setState(() {
+        wallets = List<Map<String, dynamic>>.from(data);
+        walletLoading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          walletError = e.toString();
+          walletLoading = false;
+        });
+      }
+    }
   }
 
   @override
@@ -46,18 +83,32 @@ class _TransactionEditorState extends State<TransactionEditor> {
 
   Future<void> save() async {
     if (!form.currentState!.validate()) return;
+    if (widget.recurring && endOn != null && endOn!.isBefore(date)) {
+      showError(context, 'Ngày kết thúc phải sau ngày bắt đầu.');
+      return;
+    }
     setState(() => busy = true);
     try {
       await widget.api.request(
         widget.entry == null ? 'POST' : 'PUT',
-        widget.entry == null
+        widget.recurring
+            ? widget.entry == null
+                  ? '/recurring'
+                  : '/recurring/${widget.entry!['id']}'
+            : widget.entry == null
             ? '/transactions'
             : '/transactions/${widget.entry!['id']}',
         body: {
           'kind': kind,
           'categoryId': categoryId,
           'amount': int.parse(amount.text),
-          'occurredOn': dateKey(date),
+          if (!widget.recurring) 'occurredOn': dateKey(date),
+          'walletId': walletId,
+          if (widget.recurring) ...{
+            'frequency': frequency,
+            'nextOn': dateKey(date),
+            'endOn': endOn == null ? null : dateKey(endOn!),
+          },
           'note': note.text.trim(),
           'paymentMethod': payment,
         },
@@ -78,7 +129,13 @@ class _TransactionEditorState extends State<TransactionEditor> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            widget.entry == null ? 'Thêm giao dịch' : 'Sửa giao dịch',
+            widget.recurring
+                ? widget.entry == null
+                      ? 'Tạo giao dịch định kỳ'
+                      : 'Sửa lịch định kỳ'
+                : widget.entry == null
+                ? 'Thêm giao dịch'
+                : 'Sửa giao dịch',
           ),
         ),
         body: Center(
@@ -159,6 +216,75 @@ class _TransactionEditorState extends State<TransactionEditor> {
                         ),
                       ),
                     const SizedBox(height: AppSpace.xl),
+                    if (walletLoading) const LinearProgressIndicator(),
+                    if (walletError != null) ...[
+                      Text(walletError!),
+                      TextButton(
+                        onPressed: loadWallets,
+                        child: const Text('Tải lại danh sách ví'),
+                      ),
+                    ],
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('wallet-$walletId-${wallets.length}'),
+                      initialValue: walletId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Ví ghi nhận',
+                        hintText: 'Chưa gán ví',
+                        helperText:
+                            'Chưa gán ví: giao dịch không ảnh hưởng số dư ví.',
+                      ),
+                      items: [
+                        const DropdownMenuItem<String>(
+                          value: null,
+                          child: Text('Chưa gán ví'),
+                        ),
+                        for (final wallet in wallets)
+                          DropdownMenuItem<String>(
+                            value: wallet['id'],
+                            child: Text(wallet['name']),
+                          ),
+                        if (walletId != null &&
+                            !wallets.any((wallet) => wallet['id'] == walletId))
+                          DropdownMenuItem<String>(
+                            value: walletId,
+                            child: const Text('Ví hiện tại'),
+                          ),
+                      ],
+                      onChanged: busy || walletLoading
+                          ? null
+                          : (value) => setState(() => walletId = value),
+                    ),
+                    const SizedBox(height: AppSpace.xl),
+                    if (widget.recurring) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: frequency,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Lặp lại'),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'daily',
+                            child: Text('Hằng ngày'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'weekly',
+                            child: Text('Hằng tuần'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'monthly',
+                            child: Text('Hằng tháng'),
+                          ),
+                        ],
+                        onChanged: busy
+                            ? null
+                            : (value) => setState(() => frequency = value!),
+                      ),
+                      const SizedBox(height: AppSpace.lg),
+                      const Text(
+                        'Máy chủ tự ghi nhận các kỳ đến hạn. Ngày bắt đầu trong quá khứ sẽ được ghi nhận bù. Tháng thiếu ngày sẽ dùng ngày cuối tháng.',
+                      ),
+                      const SizedBox(height: AppSpace.lg),
+                    ],
                     OutlinedButton.icon(
                       onPressed: busy
                           ? null
@@ -177,11 +303,43 @@ class _TransactionEditorState extends State<TransactionEditor> {
                       label: Padding(
                         padding: const EdgeInsets.all(AppSpace.md),
                         child: Text(
-                          'Ngày giao dịch: ${displayDate(dateKey(date))}',
+                          '${widget.recurring ? 'Bắt đầu' : 'Ngày giao dịch'}: ${displayDate(dateKey(date))}',
                         ),
                       ),
                     ),
                     const SizedBox(height: AppSpace.xl),
+                    if (widget.recurring) ...[
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.event),
+                        label: Text(
+                          endOn == null
+                              ? 'Kết thúc: Không giới hạn'
+                              : 'Kết thúc: ${displayDate(dateKey(endOn!))}',
+                        ),
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                final selected = await showDatePicker(
+                                  context: context,
+                                  initialDate:
+                                      endOn != null && !endOn!.isBefore(date)
+                                      ? endOn!
+                                      : date,
+                                  firstDate: date,
+                                  lastDate: DateTime(2099, 12, 31),
+                                );
+                                if (selected != null && mounted) {
+                                  setState(() => endOn = selected);
+                                }
+                              },
+                      ),
+                      if (endOn != null)
+                        TextButton(
+                          onPressed: () => setState(() => endOn = null),
+                          child: const Text('Bỏ ngày kết thúc'),
+                        ),
+                      const SizedBox(height: AppSpace.lg),
+                    ],
                     DropdownButtonFormField<String>(
                       initialValue: payment,
                       isExpanded: true,
@@ -215,11 +373,21 @@ class _TransactionEditorState extends State<TransactionEditor> {
                     ),
                     const SizedBox(height: AppSpace.lg),
                     FilledButton.icon(
-                      onPressed: busy ? null : save,
+                      onPressed: busy || walletLoading || walletError != null
+                          ? null
+                          : save,
                       icon: const Icon(Icons.check),
                       label: Padding(
                         padding: const EdgeInsets.all(AppSpace.md),
-                        child: Text(busy ? 'Đang lưu…' : 'Lưu giao dịch'),
+                        child: Text(
+                          busy
+                              ? 'Đang lưu…'
+                              : widget.recurring
+                              ? widget.entry == null
+                                    ? 'Tạo lịch định kỳ'
+                                    : 'Lưu lịch định kỳ'
+                              : 'Lưu giao dịch',
+                        ),
                       ),
                     ),
                   ],
@@ -528,7 +696,7 @@ class _BudgetEditorState extends State<BudgetEditor> {
                     ),
                     const SizedBox(height: AppSpace.lg),
                     const Text(
-                      'Mỗi danh mục có một hạn mức trong tháng. Lưu lại sẽ cập nhật hạn mức đã có.',
+                      'Hạn mức áp dụng cho mọi khoản chi thuộc danh mục trong tháng, kể cả khoản chưa gán ví. Đặt hạn mức không trừ tiền trong ví.',
                     ),
                     const SizedBox(height: AppSpace.xl),
                     FilledButton(

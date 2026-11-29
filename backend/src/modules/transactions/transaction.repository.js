@@ -48,6 +48,7 @@ export async function listTransactions(prisma, userId, filters) {
       select: {
         id: true,
         categoryId: true,
+        walletId: true,
         kind: true,
         amount: true,
         occurredOn: true,
@@ -62,6 +63,7 @@ export async function listTransactions(prisma, userId, filters) {
     items: transactions.map((transaction) => ({
       id: transaction.id,
       categoryId: transaction.categoryId,
+      walletId: transaction.walletId,
       kind: transaction.kind,
       amount: transaction.amount.toString(),
       occurredOn: transaction.occurredOn.toISOString().slice(0, 10),
@@ -78,6 +80,7 @@ export async function createTransaction(prisma, userId, body) {
     data: {
       userId,
       categoryId: body.categoryId,
+      walletId: body.walletId ?? null,
       kind: body.kind,
       amount: body.amount,
       occurredOn: new Date(`${body.occurredOn}T00:00:00.000Z`),
@@ -94,6 +97,7 @@ export async function updateTransaction(prisma, userId, id, body) {
     where: { id, userId },
     data: {
       categoryId: body.categoryId,
+      walletId: body.walletId ?? null,
       kind: body.kind,
       amount: body.amount,
       occurredOn: new Date(`${body.occurredOn}T00:00:00.000Z`),
