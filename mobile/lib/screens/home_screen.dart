@@ -5,11 +5,12 @@ import '../core/format.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/management_views.dart';
 import 'editors.dart';
-import 'finance_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Session session;
+
   const HomeScreen({super.key, required this.session});
+
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
@@ -27,6 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
       budgets = [],
       recentEntries = [];
   static const titles = ['Tổng quan', 'Giao dịch', 'Ngân sách', 'Danh mục'];
+
   @override
   void initState() {
     super.initState();
@@ -46,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (filter != 'all') 'kind': filter,
     if (query.isNotEmpty) 'search': query,
   };
+
   Future<void> load() async {
     final current = ++generation;
     setState(() {
@@ -109,20 +112,70 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> openEditor(Widget editor) async {
-    final changed = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => editor),
-    );
-    if (changed == true && mounted) await load();
+  // Chỉ tải lại danh sách danh mục, không bật trạng thái loading toàn màn hình.
+  // Dùng khi tạo/xóa danh mục: các thao tác này không làm đổi giao dịch,
+  // ngân sách hay thống kê.
+  Future<void> reloadCategories() async {
+    final data = await widget.session.api.request('GET', '/categories');
+    if (!mounted) return;
+    setState(() => categories = List<Map<String, dynamic>>.from(data));
   }
 
-  Future<void> remove(String path, String name) async {
+  Future<void> openEditor(Widget editor, {bool categoriesOnly = false}) async {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+
+    final changed = await Navigator.push<bool>(
+      context,
+      PageRouteBuilder<bool>(
+        pageBuilder: (context, animation, secondaryAnimation) => editor,
+        transitionDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 280),
+        reverseTransitionDuration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final curved = animation.drive(
+            CurveTween(curve: Curves.easeOutCubic),
+          );
+
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: curved.drive(
+                Tween<Offset>(begin: const Offset(0, 0.08), end: Offset.zero),
+              ),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+
+    if (changed != true || !mounted) return;
+    if (!categoriesOnly) return load();
+    try {
+      await reloadCategories();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  Future<void> remove(
+    String path,
+    String name, {
+    bool categoriesOnly = false,
+  }) async {
     if (mutating || !await confirmDelete(context, name) || !mounted) return;
     setState(() => mutating = true);
     try {
       await widget.session.api.request('DELETE', path);
-      if (mounted) await load();
+      if (!mounted) return;
+      if (categoriesOnly) {
+        await reloadCategories();
+      } else {
+        await load();
+      }
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -161,7 +214,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     } else if (tab == 3) {
-      openEditor(CategoryEditor(api: widget.session.api));
+      openEditor(CategoryEditor(api: widget.session.api), categoriesOnly: true);
     } else {
       openEditor(
         TransactionEditor(api: widget.session.api, categories: categories),
@@ -207,10 +260,11 @@ class _HomeScreenState extends State<HomeScreen> {
         IconButton(
           tooltip: 'Tải lại',
           onPressed: loading ? null : load,
-          icon: const Icon(Icons.refresh),
+          icon: const Icon(Icons.refresh_rounded),
         ),
         PopupMenuButton<String>(
           tooltip: 'Tài khoản',
+          icon: const Icon(Icons.account_circle_outlined),
           onSelected: (value) async {
             if (value == 'logout') {
               try {
@@ -304,35 +358,38 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                       )
-                    : RefreshIndicator(
-                        onRefresh: load,
-                        child: ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(
-                            AppSpace.lg,
-                            AppSpace.sm,
-                            AppSpace.lg,
-                            AppSpace.lg,
-                          ),
-                          children: [
-                            if (tab == 0)
-                              SummaryView(
-                                summary: summary,
-                                budgets: budgets,
-                                recentEntries: recentEntries,
-                                onViewAll: () => setState(() => tab = 1),
-                                onEntryTap: (entry) => openEditor(
-                                  TransactionEditor(
-                                    api: widget.session.api,
-                                    categories: categories,
-                                    entry: entry,
+                    : TabTransition(
+                        key: ValueKey(tab),
+                        child: RefreshIndicator(
+                          onRefresh: load,
+                          child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(
+                              AppSpace.lg,
+                              AppSpace.sm,
+                              AppSpace.lg,
+                              AppSpace.lg,
+                            ),
+                            children: [
+                              if (tab == 0)
+                                SummaryView(
+                                  summary: summary,
+                                  budgets: budgets,
+                                  recentEntries: recentEntries,
+                                  onViewAll: () => setState(() => tab = 1),
+                                  onEntryTap: (entry) => openEditor(
+                                    TransactionEditor(
+                                      api: widget.session.api,
+                                      categories: categories,
+                                      entry: entry,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            if (tab == 1) ...transactionWidgets(),
-                            if (tab == 2) ...budgetWidgets(),
-                            if (tab == 3) ...categoryWidgets(),
-                          ],
+                              if (tab == 1) ...transactionWidgets(),
+                              if (tab == 2) ...budgetWidgets(),
+                              if (tab == 3) ...categoryWidgets(),
+                            ],
+                          ),
                         ),
                       ),
               ),
@@ -410,6 +467,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     ),
   );
+
   List<Widget> transactionWidgets() => [
     TransactionsView(
       entries: entries,
@@ -464,10 +522,12 @@ class _HomeScreenState extends State<HomeScreen> {
       mutating: mutating,
       onEdit: (category) => openEditor(
         CategoryEditor(api: widget.session.api, category: category),
+        categoriesOnly: true,
       ),
       onDelete: (category) => remove(
         '/categories/${category['id']}',
         'danh mục “${category['name']}”',
+        categoriesOnly: true,
       ),
     ),
   ];

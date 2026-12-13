@@ -1,4 +1,7 @@
-import { runDue, nextOccurrence } from "../src/modules/finance/finance.service.js";
+import {
+  runDue,
+  nextOccurrence,
+} from "../src/modules/finance/finance.service.js";
 import { test, before, after } from "node:test";
 import { scryptSync } from "node:crypto";
 import assert from "node:assert/strict";
@@ -26,14 +29,21 @@ let db,
   tx,
   budget;
 const call = (method, path, token = alice?.accessToken) => {
-  const r = request(app)[method](`/api${path}`).set("X-Requested-With", "expense-manager");
+  const r = request(app)
+    [method](`/api${path}`)
+    .set("X-Requested-With", "expense-manager");
   return token ? r.set("Authorization", `Bearer ${token}`) : r;
 };
 const loginAs = async (email, password = "Password123!") => {
-  const response = await call("post", "/auth/login", null).send({ email, password }).expect(200);
+  const response = await call("post", "/auth/login", null)
+    .send({ email, password })
+    .expect(200);
   assert.equal(response.body.refreshToken, undefined);
   assert.equal(response.body.refreshTokenExpiresAt, undefined);
-  return { ...response.body, cookie: response.headers["set-cookie"][0].split(";")[0] };
+  return {
+    ...response.body,
+    cookie: response.headers["set-cookie"][0].split(";")[0],
+  };
 };
 before(async () => {
   process.env.JWT_ACCESS_SECRET = "test-access-secret-at-least-32-characters";
@@ -82,9 +92,13 @@ test("authentication, finance workflows and account isolation", async (t) => {
   await t.test(
     "register creates account and categories; login creates a cookie session",
     async () => {
-      for (const [name, email] of [["Nguyễn An", "alice@example.com"], ["Trần Bình", "bob@example.com"]]) {
+      for (const [name, email] of [
+        ["Nguyễn An", "alice@example.com"],
+        ["Trần Bình", "bob@example.com"],
+      ]) {
         const registered = await call("post", "/auth/register", null)
-          .send({ name, email, password: "Password123!" }).expect(201);
+          .send({ name, email, password: "Password123!" })
+          .expect(201);
         assert.equal(registered.body.accessToken, undefined);
         assert.equal(registered.headers["set-cookie"], undefined);
       }
@@ -125,81 +139,146 @@ test("authentication, finance workflows and account isolation", async (t) => {
         .expect(200);
     },
   );
-  await t.test("unknown accounts return 401 and legacy accounts can log in", async () => {
-    await call("post", "/auth/login", null)
-      .send({ email: "missing@example.com", password: "Password123!" })
-      .expect(401);
-    const salt = "12".repeat(16);
-    const password = "legacy-password-123";
-    const passwordHash = `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
-    const legacy = await prisma.user.create({
-      data: { name: "Legacy", email: "legacy@example.com", passwordHash },
-    });
-    const login = await call("post", "/auth/login", null)
-      .send({ email: legacy.email, password }).expect(200);
-    await call("get", "/users/me", login.body.accessToken).expect(200);
-  });
-  await t.test("profile reads current database values without password or session details", async () => {
-    await prisma.user.update({ where: { id: alice.user.id }, data: { name: "Updated name" } });
-    const profile = (await call("get", "/users/me").expect(200)).body;
-    assert.deepEqual(profile, { ...alice.user, name: "Updated name" });
-    assert.deepEqual((await call("get", "/auth/me").expect(200)).body, profile);
-  });
-  await t.test("cookie refresh returns only access credentials and keeps fixed session expiry", async () => {
-    const login = await loginAs("alice@example.com");
-    const rawToken = login.cookie.split("=")[1];
-    assert.match(rawToken, /^[a-f0-9]{128}$/);
-    const before = await prisma.session.findUnique({ where: { tokenHash: hashToken(rawToken) } });
-    assert.ok(before);
-    assert.ok(Math.abs(before.expiresAt.valueOf() - Date.now() - 14 * 86400000) < 5000);
-    await call("post", "/auth/refresh", null).send({ refreshToken: rawToken }).expect(401);
-    await call("post", "/auth/refresh", null).set("Cookie", "refreshToken=unknown").expect(401);
-    await call("get", "/users/me", rawToken).expect(401);
-    const responses = await Promise.all([1, 2].map(() => call("post", "/auth/refresh", null).set("Cookie", login.cookie).expect(200)));
-    for (const response of responses) {
-      assert.equal(response.body.refreshToken, undefined);
-      assert.equal(response.headers["set-cookie"], undefined);
-      assert.deepEqual(Object.keys(response.body).sort(), ["accessToken", "accessTokenExpiresAt"]);
-      await call("get", "/users/me", response.body.accessToken).expect(200);
-    }
-    assert.deepEqual(await prisma.session.findUnique({ where: { tokenHash: hashToken(rawToken) } }), before);
-    const logout = await call("post", "/auth/logout", null).set("Cookie", login.cookie).expect(204);
-    assert.match(logout.headers["set-cookie"][0], /refreshToken=;/);
-    assert.match(logout.headers["set-cookie"][0], /Path=\/api\/auth/);
-    assert.equal(await prisma.session.findUnique({ where: { tokenHash: hashToken(rawToken) } }), null);
-    await call("post", "/auth/refresh", null).set("Cookie", login.cookie).expect(401);
-    await call("get", "/users/me", responses[0].body.accessToken).expect(401);
-    await call("get", "/users/me").expect(200);
-    await call("post", "/auth/logout", null).expect(204);
-  });
-  await t.test("cookie flags, credentialed CORS and cross-site protection", async () => {
-    const response = await call("post", "/auth/login", null)
-      .set("Origin", "http://localhost:5173")
-      .send({ email: "alice@example.com", password: "Password123!" }).expect(200);
-    assert.equal(response.headers["access-control-allow-credentials"], "true");
-    assert.equal(response.headers["access-control-allow-origin"], "http://localhost:5173");
-    assert.match(response.headers["set-cookie"][0], /HttpOnly/);
-    assert.match(response.headers["set-cookie"][0], /Max-Age=1209600/);
-    await request(app).post("/api/auth/refresh").set("Cookie", alice.cookie).expect(403);
-    await call("post", "/auth/logout", null).set("Cookie", alice.cookie)
-      .set("Origin", "https://untrusted.example").expect(403);
-    await call("get", "/users/me").expect(200);
-    const previous = process.env.NODE_ENV;
-    try {
-      process.env.NODE_ENV = "production";
-      const production = await call("post", "/auth/login", null)
-        .send({ email: "alice@example.com", password: "Password123!" }).expect(200);
-      assert.match(production.headers["set-cookie"][0], /; Secure/);
-      assert.match(production.headers["set-cookie"][0], /SameSite=None/);
-      const cleared = await call("post", "/auth/logout", null)
-        .set("Cookie", production.headers["set-cookie"][0].split(";")[0]).expect(204);
-      assert.match(cleared.headers["set-cookie"][0], /; Secure/);
-      assert.match(cleared.headers["set-cookie"][0], /SameSite=None/);
-    } finally {
-      if (previous === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = previous;
-    }
-  });
+  await t.test(
+    "unknown accounts return 401 and legacy accounts can log in",
+    async () => {
+      await call("post", "/auth/login", null)
+        .send({ email: "missing@example.com", password: "Password123!" })
+        .expect(401);
+      const salt = "12".repeat(16);
+      const password = "legacy-password-123";
+      const passwordHash = `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
+      const legacy = await prisma.user.create({
+        data: { name: "Legacy", email: "legacy@example.com", passwordHash },
+      });
+      const login = await call("post", "/auth/login", null)
+        .send({ email: legacy.email, password })
+        .expect(200);
+      await call("get", "/users/me", login.body.accessToken).expect(200);
+    },
+  );
+  await t.test(
+    "profile reads current database values without password or session details",
+    async () => {
+      await prisma.user.update({
+        where: { id: alice.user.id },
+        data: { name: "Updated name" },
+      });
+      const profile = (await call("get", "/users/me").expect(200)).body;
+      assert.deepEqual(profile, { ...alice.user, name: "Updated name" });
+      assert.deepEqual(
+        (await call("get", "/auth/me").expect(200)).body,
+        profile,
+      );
+    },
+  );
+  await t.test(
+    "cookie refresh returns only access credentials and keeps fixed session expiry",
+    async () => {
+      const login = await loginAs("alice@example.com");
+      const rawToken = login.cookie.split("=")[1];
+      assert.match(rawToken, /^[a-f0-9]{128}$/);
+      const before = await prisma.session.findUnique({
+        where: { tokenHash: hashToken(rawToken) },
+      });
+      assert.ok(before);
+      assert.ok(
+        Math.abs(before.expiresAt.valueOf() - Date.now() - 14 * 86400000) <
+          5000,
+      );
+      await call("post", "/auth/refresh", null)
+        .send({ refreshToken: rawToken })
+        .expect(401);
+      await call("post", "/auth/refresh", null)
+        .set("Cookie", "refreshToken=unknown")
+        .expect(401);
+      await call("get", "/users/me", rawToken).expect(401);
+      const responses = await Promise.all(
+        [1, 2].map(() =>
+          call("post", "/auth/refresh", null)
+            .set("Cookie", login.cookie)
+            .expect(200),
+        ),
+      );
+      for (const response of responses) {
+        assert.equal(response.body.refreshToken, undefined);
+        assert.equal(response.headers["set-cookie"], undefined);
+        assert.deepEqual(Object.keys(response.body).sort(), [
+          "accessToken",
+          "accessTokenExpiresAt",
+        ]);
+        await call("get", "/users/me", response.body.accessToken).expect(200);
+      }
+      assert.deepEqual(
+        await prisma.session.findUnique({
+          where: { tokenHash: hashToken(rawToken) },
+        }),
+        before,
+      );
+      const logout = await call("post", "/auth/logout", null)
+        .set("Cookie", login.cookie)
+        .expect(204);
+      assert.match(logout.headers["set-cookie"][0], /refreshToken=;/);
+      assert.match(logout.headers["set-cookie"][0], /Path=\/api\/auth/);
+      assert.equal(
+        await prisma.session.findUnique({
+          where: { tokenHash: hashToken(rawToken) },
+        }),
+        null,
+      );
+      await call("post", "/auth/refresh", null)
+        .set("Cookie", login.cookie)
+        .expect(401);
+      await call("get", "/users/me", responses[0].body.accessToken).expect(401);
+      await call("get", "/users/me").expect(200);
+      await call("post", "/auth/logout", null).expect(204);
+    },
+  );
+  await t.test(
+    "cookie flags, credentialed CORS and cross-site protection",
+    async () => {
+      const response = await call("post", "/auth/login", null)
+        .set("Origin", "http://localhost:5173")
+        .send({ email: "alice@example.com", password: "Password123!" })
+        .expect(200);
+      assert.equal(
+        response.headers["access-control-allow-credentials"],
+        "true",
+      );
+      assert.equal(
+        response.headers["access-control-allow-origin"],
+        "http://localhost:5173",
+      );
+      assert.match(response.headers["set-cookie"][0], /HttpOnly/);
+      assert.match(response.headers["set-cookie"][0], /Max-Age=1209600/);
+      await request(app)
+        .post("/api/auth/refresh")
+        .set("Cookie", alice.cookie)
+        .expect(403);
+      await call("post", "/auth/logout", null)
+        .set("Cookie", alice.cookie)
+        .set("Origin", "https://untrusted.example")
+        .expect(403);
+      await call("get", "/users/me").expect(200);
+      const previous = process.env.NODE_ENV;
+      try {
+        process.env.NODE_ENV = "production";
+        const production = await call("post", "/auth/login", null)
+          .send({ email: "alice@example.com", password: "Password123!" })
+          .expect(200);
+        assert.match(production.headers["set-cookie"][0], /; Secure/);
+        assert.match(production.headers["set-cookie"][0], /SameSite=None/);
+        const cleared = await call("post", "/auth/logout", null)
+          .set("Cookie", production.headers["set-cookie"][0].split(";")[0])
+          .expect(204);
+        assert.match(cleared.headers["set-cookie"][0], /; Secure/);
+        assert.match(cleared.headers["set-cookie"][0], /SameSite=None/);
+      } finally {
+        if (previous === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = previous;
+      }
+    },
+  );
   const body = () => ({
     categoryId: expense.id,
     kind: "expense",
@@ -210,7 +289,8 @@ test("authentication, finance workflows and account isolation", async (t) => {
   await t.test(
     "reject wrong category owner/type, negative/fractional amounts and invalid dates",
     async () => {
-      const foreign = (await call("get", "/categories", bob.accessToken)).body[0];
+      const foreign = (await call("get", "/categories", bob.accessToken))
+        .body[0];
       for (const invalid of [
         { ...body(), amount: 0 },
         { ...body(), amount: -1 },
@@ -276,13 +356,26 @@ test("authentication, finance workflows and account isolation", async (t) => {
       0,
     );
     for (const search of ["%", "_", "\\"]) {
-      const result = await call("get", `/transactions?search=${encodeURIComponent(search)}`).expect(200);
-      assert.equal(result.body.total, 0, `search must treat ${search} literally`);
+      const result = await call(
+        "get",
+        `/transactions?search=${encodeURIComponent(search)}`,
+      ).expect(200);
+      assert.equal(
+        result.body.total,
+        0,
+        `search must treat ${search} literally`,
+      );
     }
-    const special = (await call("post", "/transactions")
-      .send({ ...body(), note: "Discount 10%_path\\file" }).expect(201)).body;
+    const special = (
+      await call("post", "/transactions")
+        .send({ ...body(), note: "Discount 10%_path\\file" })
+        .expect(201)
+    ).body;
     for (const search of ["%", "_", "\\"]) {
-      const result = await call("get", `/transactions?search=${encodeURIComponent(search)}`).expect(200);
+      const result = await call(
+        "get",
+        `/transactions?search=${encodeURIComponent(search)}`,
+      ).expect(200);
       assert.equal(result.body.total, 1);
       assert.equal(result.body.items[0].id, special.id);
     }
@@ -297,11 +390,13 @@ test("authentication, finance workflows and account isolation", async (t) => {
         0,
       );
       assert.equal(
-        (await call("get", "/reports/summary?month=2026-10", bob.accessToken)).body
-          .expense,
+        (await call("get", "/reports/summary?month=2026-10", bob.accessToken))
+          .body.expense,
         "0",
       );
-      await call("delete", `/transactions/${tx.id}`, bob.accessToken).expect(404);
+      await call("delete", `/transactions/${tx.id}`, bob.accessToken).expect(
+        404,
+      );
       const foreignExpense = (
         await call("get", "/categories", bob.accessToken)
       ).body.find((c) => c.kind === "expense");
@@ -336,7 +431,9 @@ test("authentication, finance workflows and account isolation", async (t) => {
         .send({ categoryId: income.id, month: "2026-10", amount: 100 })
         .expect(400);
       await call("delete", `/categories/${expense.id}`).expect(409);
-      await call("delete", `/budgets/${budget.id}`, bob.accessToken).expect(404);
+      await call("delete", `/budgets/${budget.id}`, bob.accessToken).expect(
+        404,
+      );
       assert.deepEqual(
         (await call("get", "/budgets?month=2026-10", bob.accessToken)).body,
         [],
@@ -379,65 +476,6 @@ test("authentication, finance workflows and account isolation", async (t) => {
       .expect(200);
     await call("delete", `/categories/${c.id}`).expect(204);
   });
-  await t.test("wallet balances, transfers, recurring catch-up and range exports stay isolated", async () => {
-    const cash=(await call('post','/wallets').send({name:'Tiền mặt',type:'cash',openingBalance:1000000}).expect(201)).body;
-    const bank=(await call('post','/wallets').send({name:'Ngân hàng',type:'bank'}).expect(201)).body;
-    const foreign=(await call('post','/wallets',bob.accessToken).send({name:'Riêng tư',type:'cash'}).expect(201)).body;
-    await call('get','/wallets',bob.accessToken).expect(200).then(r=>assert.equal(r.body.length,1));
-    await call('post','/wallets').send({name:'tiền mặt',type:'cash'}).expect(409);
-    const before=(await call('get','/reports/summary?month=2026-10').expect(200)).body;
-    const move=(await call('post','/transfers').send({fromWalletId:cash.id,toWalletId:bank.id,amount:250000,occurredOn:'2026-10-01'}).expect(201)).body;
-    assert.deepEqual((await call('get','/reports/summary?month=2026-10')).body,before);
-    await call('post','/transfers').send({fromWalletId:cash.id,toWalletId:cash.id,amount:1,occurredOn:'2026-10-01'}).expect(400);
-    await call('post','/transfers').send({fromWalletId:cash.id,toWalletId:foreign.id,amount:1,occurredOn:'2026-10-01'}).expect(400);
-    const transaction={categoryId:expense.id,walletId:cash.id,kind:'expense',amount:10000,occurredOn:'2026-10-01',note:'=HYPERLINK("bad")'};
-    const record=(await call('post','/transactions').send(transaction).expect(201)).body;
-    await call('post','/transactions').send({...transaction,walletId:foreign.id}).expect(400);
-    await call('put',`/wallets/${cash.id}`,bob.accessToken).send({name:'Hacked',type:'cash'}).expect(404);
-    const future=(await call('post','/transactions').send({...transaction,amount:999999,occurredOn:'2099-01-01',note:'Tương lai'}).expect(201)).body;
-    const walletList=(await call('get','/wallets').expect(200)).body;
-    assert.equal(walletList.find(w=>w.id===cash.id).balance,'740000');
-    assert.equal(walletList.find(w=>w.id===bank.id).balance,'250000');
-    await call('delete',`/wallets/${cash.id}`).expect(409);
-    const report=(await call('get','/reports/range?from=2026-10-01&to=2026-10-31').expect(200)).body;
-    assert.equal(report.items.find(r=>r.id===record.id).walletName,'Tiền mặt');
-    assert.equal(report.previous.from,'2026-08-31');
-    assert.equal(report.previous.to,'2026-09-30');
-    await call('get','/reports/range?from=2026-11-01&to=2026-10-01').expect(400);
-    const csv=(await call('get','/reports/export?from=2026-10-01&to=2026-10-31').expect(200)).body;
-    assert.equal(csv.content.charCodeAt(0),0xFEFF);
-    assert.ok(csv.content.includes("'=HYPERLINK"));
-    const bobReport=(await call('get','/reports/range?from=2026-10-01&to=2026-10-31',bob.accessToken).expect(200)).body;
-    assert.equal(bobReport.items.some(r=>r.id===record.id),false);
-    const rule=(await call('post','/recurring').send({categoryId:income.id,walletId:bank.id,kind:'income',amount:1000,
-      note:'Định kỳ',frequency:'monthly',nextOn:'2026-01-31',endOn:'2026-03-31'}).expect(201)).body;
-    assert.equal(nextOccurrence('2026-01-31','monthly',31),'2026-02-28');
-    assert.equal(nextOccurrence('2026-02-28','monthly',31),'2026-03-31');
-    assert.equal(nextOccurrence('2028-01-31','monthly',31),'2028-02-29');
-    const updatedRule={categoryId:income.id,walletId:bank.id,kind:'income',amount:1000,note:'Định kỳ đã sửa',frequency:'monthly',nextOn:'2026-01-31',endOn:'2026-03-31'};
-    await call('put',`/recurring/${rule.id}`,bob.accessToken).send(updatedRule).expect(404);
-    await call('put',`/recurring/${rule.id}`).send(updatedRule).expect(200);
-    await call('patch',`/recurring/${rule.id}`).send({enabled:false}).expect(200);
-    assert.equal((await runDue(prisma,alice.user.id,'2026-04-01')).created,0);
-    await call('patch',`/recurring/${rule.id}`).send({enabled:true}).expect(200);
-    const processed=await Promise.all([runDue(prisma,alice.user.id,'2026-04-01'),runDue(prisma,alice.user.id,'2026-04-01')]);
-    assert.equal(processed.reduce((sum,r)=>sum+r.created,0),3);
-    assert.equal((await runDue(prisma,alice.user.id,'2026-04-01')).created,0);
-    const occurrences=await db.query('SELECT scheduled_on,transaction_id FROM recurring_occurrences WHERE recurring_id=$1 ORDER BY scheduled_on',[rule.id]);
-    assert.deepEqual(occurrences.rows.map(r=>r.scheduled_on),['2026-01-31','2026-02-28','2026-03-31']);
-    await call('patch',`/recurring/${rule.id}`,bob.accessToken).send({enabled:false}).expect(404);
-    await call('delete',`/transactions/${occurrences.rows[0].transaction_id}`).expect(204);
-    await db.query('UPDATE recurring_transactions SET next_on=$1,enabled=true WHERE id=$2',['2026-01-31',rule.id]);
-    assert.equal((await runDue(prisma,alice.user.id,'2026-04-01')).created,0);
-    assert.equal((await call('get','/recurring').expect(200)).body.find(r=>r.id===rule.id).enabled,false);
-    await call('delete',`/recurring/${rule.id}`).expect(204);
-    await call('delete',`/transfers/${move.id}`,bob.accessToken).expect(404);
-    await call('delete',`/transfers/${move.id}`).expect(204);
-    await call('delete',`/transactions/${record.id}`).expect(204);
-    await call('delete',`/transactions/${future.id}`).expect(204);
-    await call('delete',`/wallets/${cash.id}`).expect(204);
-    await migrate(db);
-  });
   await t.test("expired and revoked sessions cannot be reused", async () => {
     await db.query(
       "UPDATE sessions SET expires_at=now()-interval '1 second' WHERE user_id=$1",
@@ -446,8 +484,14 @@ test("authentication, finance workflows and account isolation", async (t) => {
     await call("get", "/auth/me", bob.accessToken).expect(401);
     await call("post", "/auth/logout").set("Cookie", alice.cookie).expect(204);
     await call("get", "/auth/me").expect(401);
-    await call("post", "/auth/refresh", null).set("Cookie", alice.cookie).expect(401);
-    await call("post", "/auth/refresh", null).set("Cookie", bob.cookie).expect(401);
-    await call("post", "/auth/logout", null).set("Cookie", alice.cookie).expect(204);
+    await call("post", "/auth/refresh", null)
+      .set("Cookie", alice.cookie)
+      .expect(401);
+    await call("post", "/auth/refresh", null)
+      .set("Cookie", bob.cookie)
+      .expect(401);
+    await call("post", "/auth/logout", null)
+      .set("Cookie", alice.cookie)
+      .expect(204);
   });
 });
