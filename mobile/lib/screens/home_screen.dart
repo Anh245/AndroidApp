@@ -4,7 +4,9 @@ import '../core/session.dart';
 import '../core/format.dart';
 import '../widgets/summary_view.dart';
 import '../widgets/management_views.dart';
+import '../widgets/tab_transition.dart';
 import 'editors.dart';
+import 'finance_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Session session;

@@ -82,12 +82,16 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
                   ),
+
+
                   const SizedBox(height: AppSpace.lg),
                   Text(
                     'Sổ Chi Tiêu',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineLarge,
                   ),
+
+
                   const SizedBox(height: AppSpace.sm),
                   Text(
                     'Hiểu dòng tiền. Chủ động mỗi ngày.',
@@ -96,6 +100,9 @@ class _AuthScreenState extends State<AuthScreen> {
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                   ),
+
+
+
                   const SizedBox(height: AppSpace.section),
                   AnimatedSwitcher(
                     duration: MediaQuery.disableAnimationsOf(context)
@@ -118,7 +125,11 @@ class _AuthScreenState extends State<AuthScreen> {
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
+
+                  //Nhap liệu
                   const SizedBox(height: AppSpace.xl),
+
+                  //Ten (register = true thì hiện không thì -> shrink)
                   AnimatedSize(
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
@@ -146,6 +157,8 @@ class _AuthScreenState extends State<AuthScreen> {
                           )
                         : const SizedBox.shrink(),
                   ),
+
+                  //Email
                   TextFormField(
                     controller: email,
                     keyboardType: TextInputType.emailAddress,
@@ -163,6 +176,8 @@ class _AuthScreenState extends State<AuthScreen> {
                         ? null
                         : 'Nhập email hợp lệ',
                   ),
+
+                  //Password
                   const SizedBox(height: AppSpace.lg),
                   TextFormField(
                     controller: password,
